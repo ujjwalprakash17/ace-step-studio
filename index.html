@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ACE-Step</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <strong>ACE-Step</strong>
+        <span>Open-weight music</span>
+      </div>
+      <button class="new-chat" id="newChat" type="button">New chat</button>
+      <div class="chat-list" id="chatList"></div>
+      <div class="sidebar-foot">
+        <div class="gpu-card">
+          <div class="gpu-row">
+            <span class="dot" id="gpuDot"></span>
+            <span id="gpuLabel">GPU unknown</span>
+          </div>
+          <div class="gpu-actions">
+            <button type="button" id="gpuOn">GPU on</button>
+            <button type="button" id="gpuOff">GPU off</button>
+          </div>
+          <p id="gpuNote">Model runs on your Kaggle T4.</p>
+        </div>
+        <button class="settings-btn" id="openSettings" type="button">Settings</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-btn" id="toggleSidebar" type="button" aria-label="Toggle sidebar">☰</button>
+        <div>
+          <div class="top-title" id="chatTitle">New chat</div>
+          <div class="top-sub" id="backendState">Backend not connected</div>
+        </div>
+      </header>
+
+      <section class="thread" id="thread">
+        <div class="empty" id="emptyState">
+          <h1>What should we make?</h1>
+          <p>Describe a song, or attach audio you have the rights to use, or a lyrics file. Generation runs on the open-weight ACE-Step model.</p>
+        </div>
+      </section>
+
+      <div class="player-wrap" id="playerWrap" hidden>
+        <audio id="player" controls></audio>
+        <a id="downloadLink" download="ace-step.wav">Download</a>
+      </div>
+
+      <form class="composer" id="composer">
+        <label class="attach" title="Attach audio or lyrics">
+          <input id="fileInput" type="file" accept="audio/*,.txt,.md,.lrc" hidden />
+          +
+        </label>
+        <div class="composer-main">
+          <div class="file-chip" id="fileChip" hidden></div>
+          <textarea id="prompt" rows="1" placeholder="Message ACE-Step"></textarea>
+        </div>
+        <button class="send" id="sendBtn" type="submit" aria-label="Send">↑</button>
+      </form>
+    </main>
+  </div>
+
+  <div class="overlay" id="settingsOverlay" hidden>
+    <section class="settings" role="dialog" aria-labelledby="settingsTitle">
+      <header>
+        <h2 id="settingsTitle">Settings</h2>
+        <button type="button" id="closeSettings">Close</button>
+      </header>
+      <div class="settings-body" id="settingsBody"></div>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

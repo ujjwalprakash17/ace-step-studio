@@ -1,0 +1,6 @@
+{
+  "name": "ace-step-studio",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Chat UI for the open-weight ACE-Step music model"
+}
