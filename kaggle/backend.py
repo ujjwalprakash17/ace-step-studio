@@ -1,3 +1,10 @@
+"""ACE-Step Studio backend for a Kaggle GPU session.
+
+Loads the open-weight ACE-Step 1.5 checkpoints once, exposes one Gradio API
+endpoint (`generate`), and serves the chat UI from the same server at /studio/,
+so the public gradio.live link opens the full studio with no extra hosting.
+"""
+
 import inspect
 import json
 import os
@@ -8,14 +15,15 @@ import time
 import traceback
 from pathlib import Path
 
-os.environ["ACESTEP_CHECKPOINTS_DIR"] = "/kaggle/temp/ace-step-checkpoints"
-os.environ["CUDA_VISIBLE_DEVICES"] = "0"
-os.environ["MPLBACKEND"] = "Agg"
+ROOT = Path(os.environ.get("ACESTEP_ROOT", "/kaggle/working/ACE-Step-1.5"))
+CKPT = Path(os.environ.get("ACESTEP_CHECKPOINTS_DIR", "/kaggle/temp/ace-step-checkpoints"))
+STUDIO = Path(os.environ.get("ACE_STUDIO_DIR", str(Path(__file__).resolve().parent.parent)))
+OUT = Path(os.environ.get("ACE_OUT_DIR", "/kaggle/working/ace_chat_outputs"))
+UPLOADS = Path(os.environ.get("ACE_UPLOAD_DIR", "/kaggle/working/ace_uploads"))
 
-ROOT = Path("/kaggle/working/ACE-Step-1.5")
-CKPT = Path("/kaggle/temp/ace-step-checkpoints")
-OUT = Path("/kaggle/working/ACE-Step-1.5/ace_chat_outputs")
-UPLOADS = Path("/kaggle/working/ace_uploads")
+os.environ["ACESTEP_CHECKPOINTS_DIR"] = str(CKPT)
+os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
+os.environ.setdefault("MPLBACKEND", "Agg")
 OUT.mkdir(parents=True, exist_ok=True)
 UPLOADS.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(ROOT))
@@ -23,10 +31,12 @@ os.chdir(ROOT)
 
 AUDIO_EXT = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aac"}
 TEXT_EXT = {".txt", ".md", ".lrc"}
-STATE = {"ready": False, "error": "", "dit": None, "llm": None, "lock": threading.Lock()}
+STATE = {"ready": False, "error": "", "dit": None, "llm": None, "lock": threading.Lock(), "params": []}
+STUDIO_FILES = {"": "index.html", "index.html": "index.html", "app.js": "app.js", "styles.css": "styles.css"}
 
 
 def patch_lyric_encoder(model):
+    """T4 has no bf16 support. Run the last lyric-encoder projection in fp32 so vocals are not garbled."""
     import torch
 
     class Float32Linear(torch.nn.Linear):
@@ -53,7 +63,11 @@ def patch_lyric_encoder(model):
 def load_models():
     try:
         from acestep.handler import AceStepHandler
+        from acestep.inference import GenerationParams
         from acestep.llm_inference import LLMHandler
+
+        STATE["params"] = sorted(inspect.signature(GenerationParams).parameters)
+        print("GenerationParams:", ", ".join(STATE["params"]), flush=True)
 
         dit = AceStepHandler()
         sig = inspect.signature(dit.initialize_service)
@@ -89,7 +103,7 @@ def split_prompt(prompt):
     low = text.lower()
     if "lyrics:" in low:
         idx = low.index("lyrics:")
-        return text[:idx].strip(), text[idx + 7 :].strip()
+        return text[:idx].strip(), text[idx + 7:].strip()
     return text, ""
 
 
@@ -103,12 +117,14 @@ def save_upload(file_obj):
         return None
     if isinstance(file_obj, dict):
         src = file_obj.get("path") or file_obj.get("name")
+        orig = file_obj.get("orig_name") or ""
     else:
         src = file_obj if isinstance(file_obj, str) else getattr(file_obj, "name", None)
+        orig = ""
     if not src:
         return None
     src_path = Path(str(src))
-    if blocked_name(src_path.name):
+    if blocked_name(src_path.name) or blocked_name(orig):
         raise ValueError("That commercial recording cannot be used here. Attach a track you created.")
     dest = UPLOADS / f"{int(time.time())}_{src_path.name}"
     shutil.copyfile(src_path, dest)
@@ -116,18 +132,33 @@ def save_upload(file_obj):
 
 
 def as_bool(value, default=False):
-    if value is None:
+    if value is None or value == "":
         return default
     if isinstance(value, bool):
         return value
     return str(value).lower() in {"1", "true", "yes", "on"}
 
 
+def num(settings, key, default, cast=float):
+    """Read a number from settings. 0 is a real value, only missing/blank falls back."""
+    value = settings.get(key)
+    if value is None or value == "":
+        return default
+    try:
+        return cast(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def generate(prompt, file_obj, settings_json):
-    while not STATE["ready"] and not STATE["error"]:
+    waited = 0
+    while not STATE["ready"] and not STATE["error"] and waited < 900:
         time.sleep(1)
+        waited += 1
     if STATE["error"]:
-        return "Model load fail ho gaya.", None
+        return "Model load fail ho gaya. Kaggle cell ka log dekho.", None
+    if not STATE["ready"]:
+        return "Model abhi load ho raha hai. Thodi der baad dobara bhejo.", None
 
     try:
         settings = json.loads(settings_json or "{}")
@@ -157,18 +188,21 @@ def generate(prompt, file_obj, settings_json):
     instrumental = as_bool(settings.get("instrumental"))
     if instrumental:
         lyrics = "[Instrumental]"
-    task = "cover" if src_audio else "text2music"
+
+    task = "text2music"
+    if src_audio:
+        task = "repaint" if settings.get("audio_mode") == "repaint" else "cover"
     if not caption:
         caption = "original song in the same style as the uploaded audio" if src_audio else "original song"
 
     from acestep.inference import GenerationConfig, GenerationParams, generate_music
 
-    duration = float(settings.get("duration") or 30)
+    duration = num(settings, "duration", 30.0)
     kwargs = {
         "task_type": task,
         "thinking": as_bool(settings.get("thinking"), True) and task == "text2music",
-        "inference_steps": int(settings.get("steps") or 8),
-        "shift": float(settings.get("shift") or 3.0),
+        "inference_steps": num(settings, "steps", 8, int),
+        "shift": num(settings, "shift", 3.0),
         "guidance_scale": 1.0,
         "caption": caption[:512],
         "lyrics": lyrics,
@@ -176,34 +210,42 @@ def generate(prompt, file_obj, settings_json):
         "vocal_language": settings.get("language") or "unknown",
         "duration": duration,
         "src_audio": src_audio,
-        "audio_cover_strength": float(settings.get("cover_strength") or 0.7),
-        "cover_noise_strength": float(settings.get("cover_noise") or 0.0),
-        "lm_temperature": float(settings.get("lm_temperature") or 0.85),
-        "lm_cfg_scale": float(settings.get("lm_cfg_scale") or 2.0),
-        "lm_top_p": float(settings.get("lm_top_p") or 0.9),
-        "lm_top_k": int(settings.get("lm_top_k") or 0),
+        "audio_cover_strength": num(settings, "cover_strength", 0.7),
+        "cover_noise_strength": num(settings, "cover_noise", 0.0),
+        "repainting_start": num(settings, "repaint_start", 0.0),
+        "repainting_end": num(settings, "repaint_end", -1.0),
+        "lm_temperature": num(settings, "lm_temperature", 0.85),
+        "lm_cfg_scale": num(settings, "lm_cfg_scale", 2.0),
+        "lm_top_p": num(settings, "lm_top_p", 0.9),
+        "lm_top_k": num(settings, "lm_top_k", 0, int),
         "use_cot_caption": as_bool(settings.get("use_cot_caption"), True),
         "use_cot_metas": as_bool(settings.get("use_cot_metas"), True),
         "use_cot_language": as_bool(settings.get("use_cot_language"), True),
         "infer_method": settings.get("infer_method") or "ode",
         "keyscale": settings.get("keyscale") or "",
         "timesignature": str(settings.get("timesignature") or ""),
-        "latent_shift": float(settings.get("latent_shift") or 0.0),
-        "latent_rescale": float(settings.get("latent_rescale") or 1.0),
+        "latent_shift": num(settings, "latent_shift", 0.0),
+        "latent_rescale": num(settings, "latent_rescale", 1.0),
         "enable_normalization": as_bool(settings.get("normalization"), True),
-        "fade_in_duration": float(settings.get("fade_in") or 0.0),
-        "fade_out_duration": float(settings.get("fade_out") or 0.0),
+        "fade_in_duration": num(settings, "fade_in", 0.0),
+        "fade_out_duration": num(settings, "fade_out", 0.0),
     }
-    bpm = settings.get("bpm")
-    if bpm not in (None, "", 0, "0"):
-        kwargs["bpm"] = int(bpm)
-    seed = settings.get("seed")
-    if seed not in (None, "", -1, "-1"):
-        kwargs["seed"] = int(seed)
+    if task != "repaint":
+        kwargs.pop("repainting_start")
+        kwargs.pop("repainting_end")
+    bpm = num(settings, "bpm", 0, int)
+    if bpm > 0:
+        kwargs["bpm"] = bpm
+    seed = num(settings, "seed", -1, int)
+    if seed >= 0:
+        kwargs["seed"] = seed
 
     sig = inspect.signature(GenerationParams)
-    params = GenerationParams(**{k: v for k, v in kwargs.items() if k in sig.parameters})
+    used = {k: v for k, v in kwargs.items() if k in sig.parameters}
+    ignored = sorted(set(kwargs) - set(used))
+    params = GenerationParams(**used)
 
+    started = time.time()
     with STATE["lock"]:
         result = generate_music(
             STATE["dit"],
@@ -217,23 +259,62 @@ def generate(prompt, file_obj, settings_json):
 
     dst = OUT / f"chat_{int(time.time())}.wav"
     shutil.copyfile(result.audios[0]["path"], dst)
-    mode = "Uploaded audio ke saath track" if src_audio else "Naya track"
-    reply = (
-        f"{mode} ready hai.\n\n"
-        f"Caption: {caption}\n"
-        f"Duration: {int(duration)}s\n"
-        f"Steps: {kwargs['inference_steps']}  Shift: {kwargs['shift']}\n"
-        f"LM temperature: {kwargs['lm_temperature']}  Cover strength: {kwargs['audio_cover_strength']}"
-    )
-    return reply, str(dst)
+    mode = {"cover": "Uploaded audio ka cover", "repaint": "Uploaded audio ka repaint"}.get(task, "Naya track")
+    lines = [
+        f"{mode} ready hai ({int(time.time() - started)}s laga).",
+        "",
+        f"Caption: {caption}",
+        f"Duration: {int(duration)}s   Steps: {used.get('inference_steps')}   Shift: {used.get('shift')}",
+        f"LM temperature: {used.get('lm_temperature')}   Sampler: {used.get('infer_method')}",
+    ]
+    if "seed" in used:
+        lines.append(f"Seed: {used['seed']}")
+    if src_audio:
+        lines.append(f"Cover strength: {used.get('audio_cover_strength')}   Cover noise: {used.get('cover_noise_strength')}")
+    if ignored:
+        lines.append("Is model version ne ye settings ignore kiye: " + ", ".join(ignored))
+    return "\n".join(lines), str(dst)
+
+
+def status():
+    if STATE["error"]:
+        return {"state": "error", "error": STATE["error"][-2000:]}
+    return {"state": "ready" if STATE["ready"] else "loading", "params": STATE["params"]}
+
+
+def add_studio_routes(app):
+    """Serve the chat UI from the same server as the API, before Gradio's own routes."""
+    from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+    from starlette.routing import Route
+
+    async def studio_file(request):
+        name = request.path_params.get("name", "")
+        target = STUDIO_FILES.get(name)
+        if not target or not (STUDIO / target).exists():
+            return PlainTextResponse("Not found", status_code=404)
+        return FileResponse(STUDIO / target, headers={"Cache-Control": "no-store"})
+
+    async def to_studio(request):
+        return RedirectResponse("/studio/")
+
+    async def studio_status(request):
+        return JSONResponse(status(), headers={"Cache-Control": "no-store"})
+
+    routes = [
+        Route("/", to_studio),
+        Route("/studio", to_studio),
+        Route("/studio/status.json", studio_status),
+        Route("/studio/{name:path}", studio_file),
+    ]
+    for route in reversed(routes):
+        app.router.routes.insert(0, route)
 
 
 def build_ui():
     import gradio as gr
 
     with gr.Blocks(title="ACE-Step backend") as demo:
-        gr.Markdown("ACE-Step backend. Use the hosted chat UI. This page only shows that the GPU server is alive.")
-        status = gr.Markdown("Model load ho raha hai...")
+        gr.Markdown("ACE-Step backend. The studio UI lives at /studio/.")
         prompt = gr.Textbox(label="Prompt")
         audio = gr.File(label="Audio or lyrics", file_types=["audio", ".txt", ".md", ".lrc"])
         settings = gr.Textbox(label="Settings JSON", value="{}")
@@ -241,25 +322,21 @@ def build_ui():
         out = gr.Audio(label="Track", type="filepath")
         btn = gr.Button("Generate")
         btn.click(generate, inputs=[prompt, audio, settings], outputs=[reply, out], api_name="generate")
-
-        def boot():
-            if STATE["error"]:
-                return "Model load fail."
-            if STATE["ready"]:
-                return "MODEL_READY"
-            return "Model load ho raha hai..."
-
-        demo.load(boot, outputs=[status])
     return demo
 
 
 if __name__ == "__main__":
     threading.Thread(target=load_models, daemon=True).start()
     ui = build_ui()
-    ui.queue().launch(
+    ui.queue(default_concurrency_limit=1)
+    _, local_url, share_url = ui.launch(
         server_name="0.0.0.0",
-        server_port=7860,
         share=True,
         show_error=True,
         allowed_paths=[str(OUT), str(UPLOADS)],
+        prevent_thread_lock=True,
     )
+    add_studio_routes(ui.app)
+    base = (share_url or local_url or "").rstrip("/")
+    print(f"STUDIO_URL {base}/studio/", flush=True)
+    ui.block_thread()

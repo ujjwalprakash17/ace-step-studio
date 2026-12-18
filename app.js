@@ -30,14 +30,31 @@ const DEFAULTS = {
   normalization: true,
   fade_in: 0,
   fade_out: 0,
+  audio_mode: "cover",
+  repaint_start: 0,
+  repaint_end: -1,
 };
+
+const PRESETS = [
+  ["Bollywood dance", "Upbeat Bollywood dance track, bright female vocal, dhol, synth bass, catchy hook, festive and polished"],
+  ["Sad Hindi ballad", "Emotional Hindi pop ballad, soft male vocal, warm piano, gentle strings, slow tempo, intimate studio sound"],
+  ["Punjabi bhangra", "High-energy Punjabi bhangra, dhol and tumbi, powerful male vocal, heavy bass, wedding party vibe"],
+  ["Lo-fi chill", "Lo-fi hip hop instrumental, dusty drums, mellow Rhodes chords, vinyl crackle, relaxed late-night mood"],
+  ["Desi hip-hop", "Hard-hitting desi hip-hop, punchy 808s, dark piano loop, confident rap vocal in Hindi"],
+  ["EDM festival", "Festival EDM, big supersaw lead, four-on-the-floor kick, build-up and euphoric drop, 128 BPM"],
+  ["Rock anthem", "Stadium rock anthem, distorted guitars, live drums, raspy male vocal, big singalong chorus"],
+  ["Cinematic", "Epic cinematic orchestral score, booming taiko drums, soaring strings and brass, heroic and dramatic"],
+  ["Sufi / ghazal", "Soulful Sufi ghazal, harmonium, tabla, gentle sarangi, expressive male vocal, devotional and calm"],
+  ["Indian classical fusion", "Indian classical fusion, sitar melody, tabla groove, ambient pads, modern electronic beat"],
+];
+const LYRICS_TEMPLATE = "\n\nLyrics:\n[Verse]\n";
 
 const GROUPS = [
   {
     title: "Connection",
-    note: "Paste the Gradio link printed by the Kaggle notebook after the model cell prints MODEL_READY. The GPU and the weights stay on Kaggle. This page only sends your prompt and settings.",
+    note: "If you opened this page from the Kaggle link, leave this empty: it connects by itself. On GitHub Pages or Vercel, paste the gradio.live link the Kaggle cell printed. The GPU and the weights stay on Kaggle. This page only sends your prompt and settings.",
     fields: [
-      { key: "backendUrl", label: "Kaggle backend URL", type: "text", explain: "The public Gradio address, for example https://….gradio.live. When the notebook stops, this link stops working and a new one appears on the next launch." },
+      { key: "backendUrl", label: "Kaggle backend URL", type: "text", explain: "The public Gradio address, for example https://….gradio.live. Empty means: use the server this page was opened from. When the notebook stops, this link stops working and a new one appears on the next launch." },
     ],
   },
   {
@@ -63,15 +80,18 @@ const GROUPS = [
       { key: "infer_method", label: "Sampler", type: "select", options: [["ode", "ODE, repeatable"], ["sde", "SDE, more variation"]], explain: "ODE follows one deterministic path, so the same seed repeats the same song. SDE adds randomness during denoising, so the same prompt can land on a different take." },
       { key: "cover_strength", label: "Cover strength", type: "range", min: 0, max: 1, step: 0.05, explain: "Used when you attach audio. Higher keeps more of that recording’s structure. Lower, around 0.2, lets the model move further from the source and follow your new caption. Use this only on audio you have the rights to change." },
       { key: "cover_noise", label: "Cover noise", type: "range", min: 0, max: 1, step: 0.05, explain: "0 starts the cover from fresh noise. Higher starts closer to the uploaded audio, so the result stays more conservative and more like the source." },
+      { key: "audio_mode", label: "Uploaded audio mode", type: "select", options: [["cover", "Cover: restyle the whole track"], ["repaint", "Repaint: redo one section"]], explain: "Only used when you attach audio. Cover keeps the song's structure and re-renders it in the style you describe, as strongly as Cover strength says. Repaint keeps everything outside the range below and regenerates only that section, so you can rewrite a part of your own track." },
+      { key: "repaint_start", label: "Repaint start (seconds)", type: "number", explain: "Where the regenerated section begins, in seconds from the start of the uploaded track. Used only in Repaint mode." },
+      { key: "repaint_end", label: "Repaint end (seconds)", type: "number", explain: "Where the regenerated section ends. -1 means the end of the track. Used only in Repaint mode." },
       { key: "seed", label: "Seed", type: "number", explain: "-1 picks a new random seed every time, which is the freest repeat behavior. Any other number locks the take so you can reproduce it after you find a result you like." },
     ],
   },
   {
     title: "Song weights",
     fields: [
-      { key: "duration", label: "Duration (seconds)", type: "range", min: 10, max: 120, step: 1, explain: "Target length. Longer songs take more GPU time. 30 seconds is a practical default on the Kaggle T4. The model can go longer, but this page caps the slider at 120 seconds so a session stays usable." },
+      { key: "duration", label: "Duration (seconds)", type: "range", min: 10, max: 240, step: 5, explain: "Target length. Longer songs take more GPU time: on the Kaggle T4, 30 seconds takes about a minute and a full 3-4 minute song takes several minutes. The model itself can go up to 10 minutes; this slider stops at 4 so a session stays responsive." },
       { key: "bpm", label: "BPM", type: "number", explain: "0 lets the model choose the tempo. A number from 30 to 300 asks for that tempo. The result can still drift if the caption fights the number." },
-      { key: "language", label: "Vocal language", type: "select", options: [["unknown", "Model chooses"], ["en", "English"], ["hi", "Hindi"]], explain: "Tells the vocal weights which language to sing. Unknown lets the model detect it from the lyrics." },
+      { key: "language", label: "Vocal language", type: "select", options: [["unknown", "Model chooses"], ["hi", "Hindi"], ["en", "English"], ["pa", "Punjabi"], ["ur", "Urdu"], ["bn", "Bengali"], ["ta", "Tamil"], ["te", "Telugu"], ["mr", "Marathi"], ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["ja", "Japanese"], ["ko", "Korean"], ["zh", "Chinese"]], explain: "Tells the vocal weights which language to sing. Unknown lets the model detect it from the lyrics." },
       { key: "instrumental", label: "Instrumental", type: "check", explain: "On: lyrics are replaced with an instrumental tag and the vocal path is turned off. Off: the model may sing any lyrics you typed or attached." },
       { key: "keyscale", label: "Key", type: "text", explain: "Leave empty for automatic key. Examples: C Major, A Minor. This nudges harmony. It does not rewrite a finished recording by itself." },
       { key: "timesignature", label: "Time signature", type: "select", options: [["", "Model chooses"], ["2", "2/4"], ["3", "3/4"], ["4", "4/4"], ["6", "6/8"]], explain: "Empty lets the model choose the meter. A set value asks the rhythm weights to follow that meter." },
@@ -96,6 +116,8 @@ const state = {
   file: null,
   busy: false,
   abort: null,
+  sameOrigin: "",
+  timer: null,
 };
 
 function loadSettings() {
@@ -107,7 +129,7 @@ function loadSettings() {
 }
 
 function saveSettings() {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings)); } catch {}
 }
 
 function freshChat() {
@@ -117,14 +139,19 @@ function freshChat() {
 function loadChats() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
-    if (saved && saved.chats && saved.chats.length) return saved;
+    if (saved && saved.chats && saved.chats.length) {
+      saved.chats.forEach((chat) => chat.messages.forEach((m) => {
+        if (m.pending) { m.pending = false; m.content = "Interrupted. Send again."; }
+      }));
+      return saved;
+    }
   } catch {}
   const chat = freshChat();
   return { active: chat.id, chats: [chat] };
 }
 
 function saveChats() {
-  localStorage.setItem(STORE_KEY, JSON.stringify(state.chats));
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state.chats)); } catch {}
 }
 
 function activeChat() {
@@ -148,6 +175,7 @@ function renderChats() {
       state.chats.active = chat.id;
       saveChats();
       render();
+      $("sidebar").classList.remove("open");
     });
     list.appendChild(btn);
   });
@@ -169,7 +197,19 @@ function renderThread() {
   const thread = $("thread");
   thread.innerHTML = "";
   if (!chat.messages.length) {
-    thread.innerHTML = `<div class="empty"><h1>What should we make?</h1><p>Describe a song, or attach audio you have the rights to use, or a lyrics file. Generation runs on the open-weight ACE-Step model.</p></div>`;
+    thread.innerHTML = `<div class="empty"><h1>What should we make?</h1><p>Describe any style, mood, instruments and language. Add lyrics after a <code>Lyrics:</code> line, or attach audio you made or a lyrics file. Every generation setting is in Settings.</p><div class="presets" id="presets"></div></div>`;
+    PRESETS.forEach(([name, text]) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.textContent = name;
+      chip.addEventListener("click", () => {
+        $("prompt").value = text;
+        autosize();
+        $("prompt").focus();
+      });
+      $("presets").appendChild(chip);
+    });
     $("playerWrap").hidden = true;
     return;
   }
@@ -178,8 +218,14 @@ function renderThread() {
     const row = document.createElement("article");
     row.className = "msg " + message.role;
     const bubble = document.createElement("div");
-    bubble.className = "bubble";
+    bubble.className = "bubble" + (message.pending ? " pending" : "");
     bubble.textContent = message.content;
+    if (message.pending) {
+      const elapsed = document.createElement("span");
+      elapsed.className = "elapsed";
+      elapsed.textContent = "0s";
+      bubble.appendChild(elapsed);
+    }
     if (message.audio) {
       lastAudio = message.audio;
       const audio = document.createElement("audio");
@@ -195,6 +241,14 @@ function renderThread() {
       copy.textContent = "Copy";
       copy.addEventListener("click", () => navigator.clipboard.writeText(message.content));
       tools.appendChild(copy);
+      if (message.audio) {
+        const dl = document.createElement("a");
+        dl.href = message.audio;
+        dl.download = (chat.title || "ace-step").replace(/[^a-z0-9]+/gi, "-").slice(0, 40) + ".wav";
+        dl.target = "_blank";
+        dl.textContent = "Download";
+        tools.appendChild(dl);
+      }
       if (index === chat.messages.length - 1 && message.prompt) {
         const again = document.createElement("button");
         again.type = "button";
@@ -207,13 +261,7 @@ function renderThread() {
     row.appendChild(bubble);
     thread.appendChild(row);
   });
-  if (lastAudio) {
-    $("player").src = lastAudio;
-    $("downloadLink").href = lastAudio;
-    $("playerWrap").hidden = false;
-  } else {
-    $("playerWrap").hidden = true;
-  }
+  $("playerWrap").hidden = true;
   thread.scrollTop = thread.scrollHeight;
 }
 
@@ -334,15 +382,34 @@ function updateSetting(key, value) {
 
 function setBusy(busy) {
   state.busy = busy;
-  $("sendBtn").disabled = busy;
+  $("sendBtn").classList.toggle("stop", busy);
   $("sendBtn").textContent = busy ? "■" : "↑";
+  $("sendBtn").setAttribute("aria-label", busy ? "Stop" : "Send");
+  clearInterval(state.timer);
+  if (busy) {
+    const started = Date.now();
+    state.timer = setInterval(() => {
+      const el = document.querySelector(".bubble.pending .elapsed");
+      if (el) el.textContent = Math.round((Date.now() - started) / 1000) + "s";
+    }, 1000);
+  }
 }
 
 function backendBase() {
-  return (state.settings.backendUrl || "").trim().replace(/\/$/, "");
+  return ((state.settings.backendUrl || "").trim() || state.sameOrigin).replace(/\/$/, "");
+}
+
+async function detectSameOrigin() {
+  if (!/^https?:$/.test(location.protocol)) return "";
+  try {
+    const res = await fetch(location.origin + "/studio/status.json", { cache: "no-store" });
+    if (res.ok) return location.origin;
+  } catch {}
+  return "";
 }
 
 async function checkBackend() {
+  if (!state.settings.backendUrl && !state.sameOrigin) state.sameOrigin = await detectSameOrigin();
   const base = backendBase();
   if (!base) {
     $("backendState").textContent = "Add the Kaggle Gradio URL in Settings";
@@ -350,10 +417,27 @@ async function checkBackend() {
     return false;
   }
   try {
-    const res = await fetch(base + "/gradio_api/info", { method: "GET" });
-    if (!res.ok) throw new Error("bad status");
-    $("backendState").textContent = "Backend reachable";
-    setGpu("on", "GPU reachable", "The Kaggle backend answered. Keep that notebook session running.");
+    let model = "";
+    const st = await fetch(base + "/studio/status.json", { cache: "no-store" }).catch(() => null);
+    if (st && st.ok) {
+      const info = await st.json();
+      model = info.state;
+    } else {
+      const res = await fetch(base + "/gradio_api/info", { method: "GET" });
+      if (!res.ok) throw new Error("bad status");
+    }
+    if (model === "loading") {
+      $("backendState").textContent = "Model weights are loading on the GPU…";
+      setGpu("", "GPU on, model loading", "Usually 1-3 minutes. You can already send a prompt; it waits for the model.");
+      clearTimeout(state.pollTimer);
+      state.pollTimer = setTimeout(checkBackend, 10000);
+    } else if (model === "error") {
+      $("backendState").textContent = "Model failed to load";
+      setGpu("off", "Model load failed", "Check the Kaggle cell log, then run the cell again.");
+    } else {
+      $("backendState").textContent = "Connected to ACE-Step on Kaggle";
+      setGpu("on", "GPU ready", "The Kaggle T4 is serving the model. Keep the notebook session running.");
+    }
     return true;
   } catch {
     $("backendState").textContent = "Backend not reachable";
@@ -421,13 +505,18 @@ async function callGenerate(base, prompt, fileData, settings) {
   const text = await stream.text();
   const lines = text.split("\n");
   let payload = null;
+  let event = "";
+  let errorText = "";
   for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].startsWith("event:")) event = lines[i].slice(6).trim();
     if (lines[i].startsWith("data:")) {
       const raw = lines[i].slice(5).trim();
-      if (raw && raw !== "[DONE]") payload = JSON.parse(raw);
+      if (event === "error") { errorText = raw && raw !== "null" ? raw : "The backend hit an error. Check the Kaggle cell log."; continue; }
+      if (event === "complete" && raw && raw !== "[DONE]") payload = JSON.parse(raw);
     }
   }
-  if (!payload) throw new Error("The backend returned no result.");
+  if (!payload && errorText) throw new Error(errorText);
+  if (!payload) throw new Error("The backend returned no result. The Kaggle session may have stopped.");
   const data = payload.data || payload;
   return { reply: data[0], audio: data[1] };
 }
@@ -435,10 +524,8 @@ async function callGenerate(base, prompt, fileData, settings) {
 function audioUrl(base, audio) {
   if (!audio) return "";
   if (typeof audio === "string") return audio.startsWith("http") ? audio : base + "/gradio_api/file=" + audio;
-  const path = audio.url || audio.path || "";
-  if (!path) return "";
-  if (path.startsWith("http")) return path;
-  return base + "/gradio_api/file=" + path;
+  if (audio.path) return base + "/gradio_api/file=" + audio.path;
+  return audio.url || "";
 }
 
 async function sendPrompt(prompt, file, previous) {
@@ -448,7 +535,7 @@ async function sendPrompt(prompt, file, previous) {
     chat.messages.push({ role: "user", content: shown + (file ? "\n\nAttached: " + file.name : "") });
     if (chat.title === "New chat") chat.title = shown.slice(0, 36) || "Audio chat";
   }
-  chat.messages.push({ role: "assistant", content: "Generating on the Kaggle GPU…" });
+  chat.messages.push({ role: "assistant", content: "Generating on the Kaggle GPU… ", pending: true });
   saveChats();
   render();
   setBusy(true);
@@ -489,6 +576,7 @@ $("newChat").addEventListener("click", () => {
   state.chats.active = chat.id;
   saveChats();
   render();
+  $("sidebar").classList.remove("open");
 });
 
 $("composer").addEventListener("submit", (event) => {
@@ -501,10 +589,26 @@ $("composer").addEventListener("submit", (event) => {
   if (!prompt && !state.file) return;
   const file = state.file;
   $("prompt").value = "";
+  autosize();
   state.file = null;
   $("fileChip").hidden = true;
   $("fileInput").value = "";
   sendPrompt(prompt, file, false);
+});
+
+function autosize() {
+  const box = $("prompt");
+  box.style.height = "auto";
+  box.style.height = Math.min(box.scrollHeight, 240) + "px";
+  box.classList.toggle("scroll", box.scrollHeight > 240);
+}
+$("prompt").addEventListener("input", autosize);
+$("lyricsBtn").addEventListener("click", () => {
+  const box = $("prompt");
+  if (!/lyrics:/i.test(box.value)) box.value = box.value.trimEnd() + LYRICS_TEMPLATE;
+  autosize();
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
 });
 
 $("prompt").addEventListener("keydown", (event) => {
@@ -530,6 +634,7 @@ $("fileInput").addEventListener("change", () => {
 });
 
 $("openSettings").addEventListener("click", () => {
+  $("sidebar").classList.remove("open");
   renderSettings();
   $("settingsOverlay").hidden = false;
 });
@@ -545,4 +650,5 @@ $("gpuOff").addEventListener("click", () => gpuAction("off"));
 $("toggleSidebar").addEventListener("click", () => $("sidebar").classList.toggle("open"));
 
 render();
+autosize();
 checkBackend();

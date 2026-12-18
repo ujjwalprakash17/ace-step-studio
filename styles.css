@@ -13,7 +13,7 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: "Segoe UI", sans-serif; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
 button, textarea, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 
@@ -207,3 +207,63 @@ button { cursor: pointer; }
   .weight { grid-template-columns: 1fr; }
   .bubble { max-width: 92%; }
 }
+
+/* --- Studio additions --- */
+.empty code { background: #2f2f2f; padding: 1px 6px; border-radius: 6px; font-size: 13px; }
+.presets { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 22px; }
+.chip {
+  background: transparent;
+  border: 1px solid #3d3d3d;
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 13px;
+  color: #d8d8d8;
+  transition: background .15s, border-color .15s;
+}
+.chip:hover { background: #2a2a2a; border-color: #555; }
+.bubble.pending { color: var(--muted); }
+.bubble.pending::before {
+  content: "";
+  display: inline-block;
+  width: 8px; height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  animation: pulse 1.2s ease-in-out infinite;
+  vertical-align: middle;
+}
+.bubble .elapsed { font-variant-numeric: tabular-nums; }
+@keyframes pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+.lyrics-btn {
+  align-self: flex-end;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 18px;
+  border: 1px solid #484848;
+  background: transparent;
+  color: #cfcfcf;
+  font-size: 13px;
+}
+.lyrics-btn:hover { background: #3a3a3a; }
+.send.stop { background: #e8e8e8; }
+.composer:focus-within { border-color: #5a5a5a; }
+.composer textarea { line-height: 1.45; }
+.attach { font-size: 20px; color: #ddd; }
+.attach:hover { background: #474747; }
+.new-chat:hover, .settings-btn:hover, .gpu-actions button:hover { background: #383838; }
+.dot { flex: none; }
+.weight select option { background: #2a2a2a; }
+.msg.assistant .bubble { max-width: 100%; }
+@media (max-width: 800px) {
+  .lyrics-btn { padding: 0 10px; }
+  .empty { margin-top: 6vh; }
+}
+
+html, body { overflow: hidden; }
+.app { height: 100vh; height: 100dvh; }
+.sidebar, .main, .thread, .chat-list { min-height: 0; }
+.tools a { color: var(--muted); font-size: 12px; text-decoration: none; }
+.tools a:hover, .tools button:hover { color: var(--text); }
+.composer textarea { overflow-y: hidden; }
+.composer textarea.scroll { overflow-y: auto; }
+.overlay { z-index: 20; }

@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ACE-Step</title>
+  <title>ACE-Step Studio</title>
+  <meta name="color-scheme" content="dark" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -43,7 +44,7 @@
       <section class="thread" id="thread">
         <div class="empty" id="emptyState">
           <h1>What should we make?</h1>
-          <p>Describe a song, or attach audio you have the rights to use, or a lyrics file. Generation runs on the open-weight ACE-Step model.</p>
+          <p>Loading…</p>
         </div>
       </section>
 
@@ -59,8 +60,9 @@
         </label>
         <div class="composer-main">
           <div class="file-chip" id="fileChip" hidden></div>
-          <textarea id="prompt" rows="1" placeholder="Message ACE-Step"></textarea>
+          <textarea id="prompt" rows="1" placeholder="Describe your song…"></textarea>
         </div>
+        <button class="lyrics-btn" id="lyricsBtn" type="button" title="Add a lyrics section">Lyrics</button>
         <button class="send" id="sendBtn" type="submit" aria-label="Send">↑</button>
       </form>
     </main>
